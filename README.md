@@ -12,7 +12,7 @@ und schickt jede neue, passende Anzeige als Link in die Telegram-Gruppe
 | `orte` | Köln, Düsseldorf, Essen | |
 | `umkreis_km` | 10 | Umkreis um jeden Ort |
 | `angebotsart` | 1 | 1 = Arbeit/Festanstellung (2 = Selbstständigkeit, 4 = Ausbildung, 34 = Praktikum) |
-| `arbeitszeit` | `tz`, `ho` | Teilzeit **oder** Homeoffice (`vz` = Vollzeit, `mj` = Minijob, `snw` = Schicht/Wochenende) |
+| `arbeitszeit_regeln` | Teilzeit (alle) + Vollzeit (nur mit Homeoffice) | Je Regel eine Suche. `arbeitszeit`: `tz` = Teilzeit, `vz` = Vollzeit, `mj` = Minijob, `snw` = Schicht/Wochenende. `nur_mit_homeoffice: true` behält nur Anzeigen mit „Homeoffice möglich“ |
 | `nur_unbefristet` | false | `true` = nur unbefristete Stellen |
 | `zeitarbeit_einschliessen` | true | `false` = Zeitarbeitsfirmen ausblenden |
 | `private_arbeitsvermittlung_einschliessen` | true | `false` = private Vermittler ausblenden |

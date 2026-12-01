@@ -4,7 +4,10 @@
   "umkreis_km": 10,
 
   "angebotsart": 1,
-  "arbeitszeit": ["tz", "ho"],
+  "arbeitszeit_regeln": [
+    {"arbeitszeit": "tz", "nur_mit_homeoffice": false},
+    {"arbeitszeit": "vz", "nur_mit_homeoffice": true}
+  ],
   "nur_unbefristet": false,
   "zeitarbeit_einschliessen": true,
   "private_arbeitsvermittlung_einschliessen": true,

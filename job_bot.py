@@ -3,7 +3,7 @@
 Paula Job-Bot
 -------------
 Sucht regelmäßig neue Stellenanzeigen in der Jobbörse der Bundesagentur für
-Arbeit (öffentliche Schnittstelle, kein Account nötig), filtert sie nach den
+Arbeit (öffentliche Schnittstelle v6, kein Account nötig), filtert sie nach den
 Kriterien in config.json und schickt jede neue Anzeige als Link in die
 Telegram-Gruppe.
 
@@ -33,19 +33,17 @@ BASIS = Path(__file__).resolve().parent
 CONFIG_DATEI = BASIS / "config.json"
 GESEHEN_DATEI = BASIS / "seen.json"
 
-BA_ENDPUNKTE = [
-    "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v4/jobs",
-    "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v6/jobs",  # Ausweichpfad
-]
+BA_ENDPUNKT = "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v6/jobs"
 BA_HEADER = {
     "X-API-Key": "jobboerse-jobsuche",
     "Accept": "application/json",
-    "User-Agent": "paula-job-bot/1.0 (privater Job-Alert)",
+    "User-Agent": "paula-job-bot/1.1 (privater Job-Alert)",
 }
 BA_DETAIL_LINK = "https://www.arbeitsagentur.de/jobsuche/jobdetail/{refnr}"
 
-SEITENGROESSE = 50
-MAX_SEITEN = 4
+SEITENGROESSE = 100          # größte Seitengröße, die v6 liefert
+MAX_SEITEN = 3
+PAUSE_ZWISCHEN_ANFRAGEN = 0.6
 GESEHEN_BEHALTEN_TAGE = 120
 PAUSE_ZWISCHEN_NACHRICHTEN = 3.2  # Telegram erlaubt ca. 20 Nachrichten/Minute in Gruppen
 
@@ -69,9 +67,16 @@ def http_get_json(url, header, timeout=30):
         return json.loads(antwort.read().decode("utf-8"))
 
 
+def fehlertext(e):
+    try:
+        return e.read().decode("utf-8", "replace")[:300]
+    except Exception:
+        return ""
+
+
 # ------------------------------------------------- Arbeitsagentur-Suche ----
 
-def baue_parameter(cfg, suchbegriff, ort, seite):
+def baue_parameter(cfg, suchbegriff, ort, arbeitszeit, seite):
     p = {
         "was": suchbegriff,
         "wo": ort,
@@ -81,8 +86,8 @@ def baue_parameter(cfg, suchbegriff, ort, seite):
         "page": seite,
         "size": SEITENGROESSE,
     }
-    if cfg.get("arbeitszeit"):
-        p["arbeitszeit"] = ";".join(cfg["arbeitszeit"])
+    if arbeitszeit:
+        p["arbeitszeit"] = arbeitszeit
     if cfg.get("nur_unbefristet"):
         p["befristung"] = 2
     if not cfg.get("zeitarbeit_einschliessen", True):
@@ -92,66 +97,78 @@ def baue_parameter(cfg, suchbegriff, ort, seite):
     return p
 
 
-def ba_suche(cfg, suchbegriff, ort):
-    """Liefert die Rohdaten aller Treffer für eine Suchbegriff/Ort-Kombination."""
+def hole_seite(url):
+    """Eine Anfrage, bei 403/429/5xx einmal nach kurzer Pause wiederholen."""
+    for versuch in (1, 2):
+        try:
+            return http_get_json(url, BA_HEADER)
+        except urllib.error.HTTPError as e:
+            text = fehlertext(e)
+            if versuch == 1 and (e.code in (403, 429) or e.code >= 500):
+                time.sleep(5)
+                continue
+            raise RuntimeError(f"HTTP {e.code} {text}".strip())
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
+            if versuch == 1:
+                time.sleep(5)
+                continue
+            raise RuntimeError(str(e))
+
+
+def ba_suche(cfg, suchbegriff, ort, arbeitszeit):
+    """Liefert die Rohdaten aller Treffer für eine Kombination."""
     treffer = []
     for seite in range(1, MAX_SEITEN + 1):
-        query = urllib.parse.urlencode(baue_parameter(cfg, suchbegriff, ort, seite), safe=";")
-        daten, letzter_fehler = None, None
-        for endpunkt in BA_ENDPUNKTE:
-            try:
-                daten = http_get_json(f"{endpunkt}?{query}", BA_HEADER)
-                break
-            except urllib.error.HTTPError as e:
-                letzter_fehler = f"HTTP {e.code}"
-                if e.code not in (404, 410):  # nur bei "gibt's nicht mehr" den Ausweichpfad probieren
-                    break
-            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
-                letzter_fehler = str(e)
-                break
-        if daten is None:
-            raise RuntimeError(f"Suche '{suchbegriff}' in {ort} fehlgeschlagen: {letzter_fehler}")
-
-        stellen = daten.get("stellenangebote") or []
+        query = urllib.parse.urlencode(baue_parameter(cfg, suchbegriff, ort, arbeitszeit, seite))
+        daten = hole_seite(f"{BA_ENDPUNKT}?{query}")
+        time.sleep(PAUSE_ZWISCHEN_ANFRAGEN)
+        stellen = (daten or {}).get("ergebnisliste") or (daten or {}).get("stellenangebote") or []
+        if not isinstance(stellen, list):
+            stellen = []
         treffer.extend(stellen)
         if len(stellen) < SEITENGROESSE:
             break
     return treffer
 
 
-def feld(d, *namen, standard=""):
+def text_feld(d, *namen):
     for n in namen:
-        wert = d.get(n)
-        if wert:
-            return wert
-    return standard
+        wert = d.get(n) if isinstance(d, dict) else None
+        if isinstance(wert, str) and wert.strip():
+            return wert.strip()
+    return ""
 
 
 def normalisiere(roh):
     """Macht aus einem Treffer der Schnittstelle ein einheitliches Dict."""
-    refnr = feld(roh, "refnr", "referenznummer")
+    if not isinstance(roh, dict):
+        return None
+    refnr = text_feld(roh, "referenznummer", "refnr")
     if not refnr:
         return None
 
-    ort_daten = roh.get("arbeitsort")
-    if not ort_daten and isinstance(roh.get("arbeitsorte"), list) and roh["arbeitsorte"]:
-        ort_daten = roh["arbeitsorte"][0]
-    ort_daten = ort_daten or {}
-    ort = " ".join(x for x in (ort_daten.get("plz", ""), ort_daten.get("ort", "")) if x)
+    # Ort: v6 = stellenlokationen[0].adresse, v4 = arbeitsort
+    adresse = {}
+    lok = roh.get("stellenlokationen")
+    if isinstance(lok, list) and lok and isinstance(lok[0], dict):
+        adresse = lok[0].get("adresse") or {}
+    if not adresse:
+        adresse = roh.get("arbeitsort") or {}
+    ort = " ".join(x for x in (text_feld(adresse, "plz", "postleitzahl"), text_feld(adresse, "ort")) if x)
 
-    arbeitgeber = roh.get("arbeitgeber", "")
-    if isinstance(arbeitgeber, dict):
-        arbeitgeber = feld(arbeitgeber, "name", "arbeitgeberName")
+    zeitraum = roh.get("veroeffentlichungszeitraum") or {}
+    datum = (text_feld(zeitraum, "von") or text_feld(roh, "datumErsteVeroeffentlichung",
+             "aktuelleVeroeffentlichungsdatum"))[:10]
 
     return {
         "refnr": refnr,
-        "titel": feld(roh, "titel", "stellenangebotsTitel", "beruf", standard="(ohne Titel)"),
-        "beruf": roh.get("beruf", ""),
-        "arbeitgeber": arbeitgeber or "",
+        "titel": text_feld(roh, "stellenangebotsTitel", "titel", "hauptberuf", "beruf") or "(ohne Titel)",
+        "beruf": text_feld(roh, "hauptberuf", "beruf"),
+        "arbeitgeber": text_feld(roh, "firma", "arbeitgeber"),
         "ort": ort,
-        "datum": feld(roh, "aktuelleVeroeffentlichungsdatum", "veroeffentlichungsdatum",
-                      "modifikationsTimestamp")[:10],
-        "link": BA_DETAIL_LINK.format(refnr=urllib.parse.quote(refnr)),
+        "datum": datum,
+        "homeoffice": roh.get("homeofficemoeglich") is True,
+        "link": BA_DETAIL_LINK.format(refnr=urllib.parse.quote(refnr, safe="")),
     }
 
 
@@ -174,6 +191,8 @@ def nachricht_text(job):
         zeilen.append(f"🏢 {e(job['arbeitgeber'])}")
     if job["ort"]:
         zeilen.append(f"📍 {e(job['ort'])}")
+    if job.get("homeoffice"):
+        zeilen.append("💻 Homeoffice möglich")
     if job["datum"]:
         try:
             zeilen.append("📅 veröffentlicht am " + datetime.strptime(job["datum"], "%Y-%m-%d").strftime("%d.%m.%Y"))
@@ -225,29 +244,34 @@ def main():
 
     erster_lauf = not GESEHEN_DATEI.exists()
     gesehen = lade_json(GESEHEN_DATEI, {})
+    regeln = cfg.get("arbeitszeit_regeln") or [{"arbeitszeit": "", "nur_mit_homeoffice": False}]
 
     # 1) Suchen
     alle, fehler, anfragen = {}, 0, 0
     for begriff in cfg["suchbegriffe"]:
         for ort in cfg["orte"]:
-            anfragen += 1
-            try:
-                for roh in ba_suche(cfg, begriff, ort):
-                    job = normalisiere(roh)
-                    if job:
+            for regel in regeln:
+                anfragen += 1
+                az = regel.get("arbeitszeit", "")
+                try:
+                    for roh in ba_suche(cfg, begriff, ort, az):
+                        job = normalisiere(roh)
+                        if not job:
+                            continue
+                        if regel.get("nur_mit_homeoffice") and not job["homeoffice"]:
+                            continue
                         alle.setdefault(job["refnr"], job)
-            except RuntimeError as e:
-                fehler += 1
-                log(e)
-    log(f"{len(alle)} Anzeigen gefunden ({anfragen} Suchanfragen, {fehler} fehlgeschlagen)")
+                except RuntimeError as e:
+                    fehler += 1
+                    log(f"Suche '{begriff}' in {ort} ({az or 'alle'}) fehlgeschlagen: {e}")
+    log(f"{len(alle)} passende Anzeigen gefunden ({anfragen} Suchanfragen, {fehler} fehlgeschlagen)")
     if fehler == anfragen:
         sys.exit("Alle Suchanfragen sind fehlgeschlagen – Schnittstelle prüfen.")
 
-    # 2) Filtern und Neue bestimmen (älteste zuerst, damit die Reihenfolge stimmt)
+    # 2) Filtern und Neue bestimmen (älteste zuerst)
     neu = [j for r, j in alle.items() if r not in gesehen and passt(j, cfg)]
     neu.sort(key=lambda j: j["datum"])
-    limit = cfg.get("max_nachrichten_pro_lauf", 20)
-    jetzt_senden = neu[:limit]
+    jetzt_senden = neu[:cfg.get("max_nachrichten_pro_lauf", 20)]
     log(f"{len(neu)} neu, davon {len(jetzt_senden)} in diesem Lauf")
 
     if trocken:
@@ -260,7 +284,7 @@ def main():
     if erster_lauf:
         telegram_senden(token, chat_id,
                         "👋 Der Job-Bot ist gestartet. Ich schicke ab jetzt jede neue passende "
-                        f"Anzeige hierher. Aktuell gefunden: {len(neu)} – die kommen jetzt nach und nach.")
+                        f"Anzeige hierher. Aktuell gefunden: {len(neu)}.")
         time.sleep(PAUSE_ZWISCHEN_NACHRICHTEN)
 
     heute = date.today().isoformat()
