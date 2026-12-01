@@ -1,0 +1,17 @@
+{
+  "suchbegriffe": ["Immobilienmakler", "Immobilienkaufmann", "Immobilienkauffrau"],
+  "orte": ["Köln", "Düsseldorf", "Essen"],
+  "umkreis_km": 10,
+
+  "angebotsart": 1,
+  "arbeitszeit": ["tz", "ho"],
+  "nur_unbefristet": false,
+  "zeitarbeit_einschliessen": true,
+  "private_arbeitsvermittlung_einschliessen": true,
+
+  "veroeffentlicht_seit_tagen": 7,
+  "ausschluss_woerter": [],
+  "titel_muss_eins_enthalten": [],
+
+  "max_nachrichten_pro_lauf": 20
+}
