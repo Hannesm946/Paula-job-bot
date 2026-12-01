@@ -1,7 +1,7 @@
 {
-  "suchbegriffe": ["Immobilienmakler", "Immobilienkaufmann", "Immobilienkauffrau"],
+  "suchbegriffe": ["Immobilienmakler", "Immobilienkaufmann", "Immobilienkauffrau", "Immobilienberater", "Immobilienvermittler", "Kaufmann Grundstücks- und Wohnungswirtschaft", "Vermietung", "Immobilienverwalter", "Hausverwaltung", "Property Manager"],
   "orte": ["Köln", "Düsseldorf", "Essen", "Mühlheim an der Ruhr", "Ratingen"],
-  "umkreis_km": 20,
+  "umkreis_km": 15,
 
   "angebotsart": 1,
   "arbeitszeit_regeln": [
