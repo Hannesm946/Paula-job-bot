@@ -19,6 +19,7 @@ Nur Python-Standardbibliothek – keine Installation nötig.
 """
 
 import html
+import http.client
 import json
 import os
 import sys
@@ -43,7 +44,7 @@ BA_DETAIL_LINK = "https://www.arbeitsagentur.de/jobsuche/jobdetail/{refnr}"
 
 SEITENGROESSE = 100          # größte Seitengröße, die v6 liefert
 MAX_SEITEN = 3
-PAUSE_ZWISCHEN_ANFRAGEN = 0.6
+PAUSE_ZWISCHEN_ANFRAGEN = 1.0
 GESEHEN_BEHALTEN_TAGE = 120
 PAUSE_ZWISCHEN_NACHRICHTEN = 3.2  # Telegram erlaubt ca. 20 Nachrichten/Minute in Gruppen
 
@@ -97,22 +98,23 @@ def baue_parameter(cfg, suchbegriff, ort, arbeitszeit, seite):
     return p
 
 
-def hole_seite(url):
-    """Eine Anfrage, bei 403/429/5xx einmal nach kurzer Pause wiederholen."""
-    for versuch in (1, 2):
+def hole_seite(url, versuche=3):
+    """Eine Anfrage; bei Verbindungsabbrüchen, 403/429/5xx mit wachsender Pause wiederholen."""
+    for versuch in range(1, versuche + 1):
         try:
             return http_get_json(url, BA_HEADER)
         except urllib.error.HTTPError as e:
             text = fehlertext(e)
-            if versuch == 1 and (e.code in (403, 429) or e.code >= 500):
-                time.sleep(5)
+            if versuch < versuche and (e.code in (403, 429) or e.code >= 500):
+                time.sleep(5 * versuch)
                 continue
             raise RuntimeError(f"HTTP {e.code} {text}".strip())
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
-            if versuch == 1:
-                time.sleep(5)
+        except (OSError, http.client.HTTPException, ValueError) as e:
+            # z. B. "Remote end closed connection", Timeout, kaputte Antwort
+            if versuch < versuche:
+                time.sleep(5 * versuch)
                 continue
-            raise RuntimeError(str(e))
+            raise RuntimeError(f"{type(e).__name__}: {e}")
 
 
 def ba_suche(cfg, suchbegriff, ort, arbeitszeit):
@@ -223,7 +225,7 @@ def telegram_senden(token, chat_id, text, versuche=3):
                 continue
             log(f"Telegram-Fehler {e.code}: {antwort.get('description')}")
             return False
-        except urllib.error.URLError as e:
+        except (OSError, http.client.HTTPException, ValueError) as e:
             log(f"Telegram nicht erreichbar: {e}")
             time.sleep(5)
     return False
@@ -261,7 +263,7 @@ def main():
                         if regel.get("nur_mit_homeoffice") and not job["homeoffice"]:
                             continue
                         alle.setdefault(job["refnr"], job)
-                except RuntimeError as e:
+                except Exception as e:  # eine fehlgeschlagene Suche soll nie den ganzen Lauf stoppen
                     fehler += 1
                     log(f"Suche '{begriff}' in {ort} ({az or 'alle'}) fehlgeschlagen: {e}")
     log(f"{len(alle)} passende Anzeigen gefunden ({anfragen} Suchanfragen, {fehler} fehlgeschlagen)")
