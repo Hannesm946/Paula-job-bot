@@ -1,7 +1,7 @@
 {
   "suchbegriffe": ["Immobilienmakler", "Immobilienkaufmann", "Immobilienkauffrau"],
-  "orte": ["Köln", "Düsseldorf", "Essen"],
-  "umkreis_km": 10,
+  "orte": ["Köln", "Düsseldorf", "Essen", "Mühlheim an der Ruhr", "Ratingen"],
+  "umkreis_km": 20,
 
   "angebotsart": 1,
   "arbeitszeit_regeln": [
@@ -12,7 +12,7 @@
   "zeitarbeit_einschliessen": true,
   "private_arbeitsvermittlung_einschliessen": true,
 
-  "veroeffentlicht_seit_tagen": 7,
+  "veroeffentlicht_seit_tagen": 14,
   "ausschluss_woerter": [],
   "titel_muss_eins_enthalten": [],
 
